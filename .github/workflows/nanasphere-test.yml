@@ -40,7 +40,8 @@ jobs:
           pnpm run typecheck
           pnpm exec tsc --noEmit -p nanasphere/tsconfig.json
       - name: Test
-        run: pnpm test
+        # riin のテストは固定のポート（3060・3061 など）を使い、ファイルを並べて走らせると取り合うことがある
+        run: pnpm test --no-file-parallelism
         env:
           SKIP_NETWORK_TEST: 'true'
 

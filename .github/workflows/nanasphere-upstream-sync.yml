@@ -103,7 +103,7 @@ jobs:
         run: |
           npx -y "$(node -p "require('./package.json').packageManager")" install --frozen-lockfile
           npx -y "$(node -p "require('./package.json').packageManager")" run typecheck
-          SKIP_NETWORK_TEST=true npx -y "$(node -p "require('./package.json').packageManager")" test
+          SKIP_NETWORK_TEST=true npx -y "$(node -p "require('./package.json').packageManager")" test --no-file-parallelism
       - name: Push and open the PR
         if: steps.check.outputs.new == 'true'
         env:
