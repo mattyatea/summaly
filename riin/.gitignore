@@ -24,3 +24,4 @@ __pycache__/
 data/domain-strategy-runtime.jsonl
 data/parse-failures.jsonl
 data/parse-failures-blocked.jsonl
+/built-nanasphere

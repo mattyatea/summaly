@@ -1,0 +1,12 @@
+# nanasphere: riin/nanasphere/Dockerfile のビルドの文脈から外すもの
+node_modules
+built
+built-nanasphere
+tools/curl-cffi-fetcher/.venv
+tools/cf-proxy-worker
+data/*.jsonl
+!data/domain-strategy-bootstrap.jsonl
+docs
+dev
+scripts
+.claude
