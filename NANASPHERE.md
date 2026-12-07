@@ -119,6 +119,12 @@ UA の `<version>` はこの値です。
 このリポジトリだけを対象にした fine-grained PAT（Contents・Pull requests・Workflows を読み書き）を、secret `NANASPHERE_SYNC_TOKEN` に入れておきます。
 ぶつかったときは PR を作らずに失敗するので、手で取り込みます。
 
+- ワークフローから `concurrency` を外しています。
+  `workflow_dispatch` で `concurrency` を付けると、ジョブが作られないまま queued のまま止まることがありました（2026-12-07）。
+  同じブランチを force push するだけなので、同時に走っても壊れません。
+- riin の取り込みの PR は REST（`gh api`）で作ります。
+  `gh pr create` は GraphQL を使うため、期限の無い（366 日を超える）fine-grained PAT だと、親リポジトリの組織（misskey-dev）のポリシーで断られます。
+
 ```sh
 git remote add upstream https://github.com/misskey-dev/summaly.git
 git fetch upstream
