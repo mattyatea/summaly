@@ -6,6 +6,7 @@
 #   SUMMALY_STRATEGY_RUNTIME_PATH     経路学習キャッシュを書き足すファイル
 #   SUMMALY_PROXY_DAILY_LIMIT         proxy の経路を使う回数の 1 日（UTC）の上限（既定 5000、0 で止めない）
 #   SUMMALY_MAX_CONCURRENT_SCRAPES    同時に取得・解析するページの数（既定 6、0 で抑えない。超えた分は待つ）
+#   SUMMALY_HEDGED_THRESHOLD_MS       ほかの経路も並べて試すまでの待ち時間（[scraping.fallback].hedgedThresholdMs を上書き）
 #   SUMMALY_EMBED_PUBLIC_URL          /embed を外から開く URL（[embed].publicUrl を上書き）
 #   SUMMALY_SELF_HOSTS                要約しないホスト名（自分自身。カンマ区切り。既定は summaly.fdhost-usercontent.jp と summaly.mattyaski.co）
 #   SUMMALY_USER_AGENT                既定の UA（空なら nanasphere-summaly/<NANASPHERE_VERSION> (+https://nanasphere.7si.app)）
@@ -50,8 +51,10 @@ impersonate = "chrome120"
 [scraping.fallback]
 enabled = true
 # 省略時は facebookexternalhit/1.1。
-# Misskey が 5 秒で諦めるので、最初の経路が 2 秒で返らなければほかの経路も並べて試す（riin の既定は 5 秒）。
-hedgedThresholdMs = 2000
+# Misskey が 5 秒で諦めるので、最初の経路が 3 秒で返らなければほかの経路も並べて試す（riin の既定は 5 秒）。
+# 最初の経路がすぐ失敗した（403 など）ときは、待たずにほかの経路を試す。
+# 2 秒にしていたときは、本文を流して送る Amazon（クラスターで 2.2〜3.1 秒）で毎回 curl_cffi などが無駄に動いた（2026-12-07）。
+hedgedThresholdMs = 3000
 
 [plugins]
 allowed = [

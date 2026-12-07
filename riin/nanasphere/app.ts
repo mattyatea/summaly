@@ -76,6 +76,12 @@ export function overlayEnv(tomlText: string, env: NodeJS.ProcessEnv): string {
 		table(scraping, 'strategy_cache').runtimePath = env.SUMMALY_STRATEGY_RUNTIME_PATH;
 	}
 
+	if (env.SUMMALY_HEDGED_THRESHOLD_MS) {
+		const ms = Number(env.SUMMALY_HEDGED_THRESHOLD_MS);
+		if (!Number.isInteger(ms) || ms < 0) throw new RangeError(`SUMMALY_HEDGED_THRESHOLD_MS must be a non-negative integer, got ${env.SUMMALY_HEDGED_THRESHOLD_MS}`);
+		table(scraping, 'fallback').hedgedThresholdMs = ms;
+	}
+
 	if (env.SUMMALY_EMBED_PUBLIC_URL) {
 		table(root, 'embed').publicUrl = env.SUMMALY_EMBED_PUBLIC_URL;
 	}
