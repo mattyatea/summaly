@@ -14,10 +14,6 @@ permissions:
   contents: write
   pull-requests: write
 
-concurrency:
-  group: nanasphere-upstream-sync
-  cancel-in-progress: false
-
 env:
   UPSTREAM: https://github.com/misskey-dev/summaly.git
   UPSTREAM_BRANCH: master
