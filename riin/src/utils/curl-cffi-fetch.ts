@@ -20,6 +20,7 @@ import * as Got from 'got';
 import { StatusError } from '@/utils/status-error.js';
 import {
 	type GotOptions,
+	DEFAULT_BOT_UA,
 	DEFAULT_RESPONSE_TIMEOUT,
 	DEFAULT_MAX_RESPONSE_SIZE,
 } from '@/utils/got.js';
@@ -85,7 +86,7 @@ export async function viaCurlCffi(
 	const maxBytes = args.contentLengthLimit ?? DEFAULT_MAX_RESPONSE_SIZE;
 	const responseTimeoutSec = (args.responseTimeout ?? DEFAULT_RESPONSE_TIMEOUT) / 1000;
 
-	const overrideHeaders = pickOverrideHeaders(args.headers);
+	const overrideHeaders = dropDefaultUserAgent(pickOverrideHeaders(args.headers));
 	const cliResult = await runCurlCffiCli(args.url, cfg, responseTimeoutSec, maxBytes, overrideHeaders, externalSignal);
 
 	if ('error' in cliResult) {
@@ -171,6 +172,21 @@ export function pickOverrideHeaders(headers: GotOptions['headers']): Record<stri
 		if (rawName.includes(':')) continue;
 		if (value === '') continue;
 		out[rawName] = value;
+	}
+	return out;
+}
+
+/**
+ * nanasphere: 既定の bot UA（DEFAULT_BOT_UA）は curl_cffi に渡さず、偽装するブラウザーの UA に任せる。
+ * TLS をブラウザーに見せたまま bot の UA を名乗ると、yodobashi.com などは HTTP/2 の INTERNAL_ERROR で切る
+ * （2026-12-07 に確認。riin の既定 UA `Mozilla/5.0 (compatible; SummalyBot/...)` でも同じ）。
+ * プラグインが pinnedUserAgent などで決めた UA（既定と違う値）は、これまでどおり渡す。
+ */
+export function dropDefaultUserAgent(headers: Record<string, string>, defaultUa: string = DEFAULT_BOT_UA): Record<string, string> {
+	const out: Record<string, string> = {};
+	for (const [name, value] of Object.entries(headers)) {
+		if (name.toLowerCase() === 'user-agent' && value === defaultUa) continue;
+		out[name] = value;
 	}
 	return out;
 }

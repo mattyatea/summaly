@@ -605,6 +605,8 @@ export const summaly = async (url: string, options?: SummalyOptions): Promise<Su
 
 	// nanasphere: misskey-dev/summaly 5.4.0 always returns thumbnailStyle. Fill null for plugins that do not set it.
 	if (summary.thumbnailStyle === undefined) summary.thumbnailStyle = null;
+	// nanasphere: the general parser always returns sensitive. Some riin plugins leave it unset.
+	if (summary.sensitive === undefined) summary.sensitive = false;
 
 	const result = Object.assign(summary, {
 		url: actualUrl,

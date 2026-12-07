@@ -17,8 +17,10 @@ import path from 'node:path';
 import {
 	viaCurlCffi,
 	pickOverrideHeaders,
+	dropDefaultUserAgent,
 	type CurlCffiFallbackConfig,
 } from '@/utils/curl-cffi-fetch.js';
+import { DEFAULT_BOT_UA } from '@/utils/got.js';
 import { StatusError } from '@/utils/status-error.js';
 import type { GotOptions } from '@/utils/got.js';
 
@@ -290,3 +292,31 @@ describe('pickOverrideHeaders (allowlist フィルタ)', () => {
 // gating ロジック (enabled / categories / domains / protocol) は phase18 hedge race の `fetchByStrategy`
 // で `enabled` + `https:` のみに簡素化された。`fetchByStrategy` 自体のテストは hedged-fetch.test.ts に集約。
 // `viaCurlCffi` 直接呼びの挙動 (HTTP-level の挙動) は本ファイルの「viaCurlCffi (spawn 経由 ...)」 describe で確認済み。
+
+// nanasphere: 既定の bot UA は curl_cffi に渡さない
+describe('dropDefaultUserAgent (nanasphere)', () => {
+	test('既定の UA は落とす', () => {
+		expect(dropDefaultUserAgent({ 'user-agent': 'Bot/1', accept: 'a' }, 'Bot/1')).toEqual({ accept: 'a' });
+		expect(dropDefaultUserAgent({ 'User-Agent': 'Bot/1' }, 'Bot/1')).toEqual({});
+	});
+
+	test('固定した UA は残す', () => {
+		expect(dropDefaultUserAgent({ 'user-agent': 'facebookexternalhit/1.1' }, 'Bot/1')).toEqual({ 'user-agent': 'facebookexternalhit/1.1' });
+	});
+
+	test('viaCurlCffi は DEFAULT_BOT_UA を --header に入れない', async () => {
+		writeMockCli(`#!/usr/bin/env node
+console.log(JSON.stringify({
+	status: 200,
+	final_url: process.argv[3] ?? '',
+	content_type: 'text/html',
+	headers: { 'content-type': 'text/html', 'x-argv': process.argv.slice(2).join('|') },
+	body: '<html></html>',
+}));
+`);
+		const res = await viaCurlCffi(makeArgs({ headers: { 'user-agent': DEFAULT_BOT_UA, 'accept-language': 'ja-JP' } }), makeConfig());
+		const argv = res.headers['x-argv'] as string;
+		expect(argv).not.toContain('user-agent');
+		expect(argv).toContain('accept-language:ja-JP');
+	});
+});
