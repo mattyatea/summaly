@@ -13,7 +13,9 @@
  */
 
 import { createHmac } from 'node:crypto';
-import got, * as Got from 'got';
+// nanasphere: got の代わりに undici の fetch で取る（utils/http-client.ts）
+import * as Got from '@/utils/http-client.js';
+import { plainDispatcher } from '@/utils/agent.js';
 import { StatusError } from '@/utils/status-error.js';
 import {
 	type GotOptions,
@@ -92,54 +94,35 @@ export async function viaProxyWorker(
 	const headerUA = args.headers['user-agent'];
 	const forwardUA = typeof headerUA === 'string' ? headerUA : 'Mozilla/5.0 (compatible; SummalyBot)';
 
-	// 外部 signal (hedge race の勝者確定後 cancellation) で got リクエストを中断
-	const proxyAbort = new AbortController();
-	if (externalSignal != null) {
-		if (externalSignal.aborted) {
-			proxyAbort.abort('aborted by external signal');
-		} else {
-			externalSignal.addEventListener('abort', () => {
-				proxyAbort.abort('aborted by external signal');
-			}, { once: true });
-		}
-	}
-
 	// `throwHttpErrors: false` で 4xx/5xx を例外にせず、自前で StatusError に変換する。
-	const proxyResponse = await got(proxyUrl, {
+	// nanasphere: ステータスはヘッダーを受けた時点で見て、失敗なら本文を読まない。本文は読みながら上限で止める。
+	// 外部 signal (hedge race の勝者確定後 cancellation) で中断する。
+	const maxSize = args.contentLengthLimit ?? DEFAULT_MAX_RESPONSE_SIZE;
+	const proxyResponse = await Got.request({
+		url: proxyUrl,
 		method: 'GET',
 		headers: {
 			'x-summaly-sig': sig,
 			'x-summaly-ts': String(ts),
 			'x-summaly-forward-ua': forwardUA,
 		},
-		timeout: {
-			lookup: args.responseTimeout ?? DEFAULT_RESPONSE_TIMEOUT,
-			connect: args.responseTimeout ?? DEFAULT_RESPONSE_TIMEOUT,
-			secureConnect: args.responseTimeout ?? DEFAULT_RESPONSE_TIMEOUT,
-			socket: args.responseTimeout ?? DEFAULT_RESPONSE_TIMEOUT,
-			response: args.responseTimeout ?? DEFAULT_RESPONSE_TIMEOUT,
-			send: args.responseTimeout ?? DEFAULT_RESPONSE_TIMEOUT,
-			request: cfg.timeoutMs,
-		},
-		http2: false,
-		retry: { limit: 0 },
-		responseType: 'buffer',
+		responseTimeout: args.responseTimeout ?? DEFAULT_RESPONSE_TIMEOUT,
+		operationTimeout: cfg.timeoutMs,
+		maxBodySize: maxSize,
 		throwHttpErrors: false,
-		signal: proxyAbort.signal,
-	}) as unknown as Got.Response<Buffer>;
-
-	if (proxyResponse.statusCode >= 400) {
-		throw new StatusError(
-			`${proxyResponse.statusCode} ${proxyResponse.statusMessage ?? ''}`,
-			proxyResponse.statusCode,
-			proxyResponse.statusMessage ?? 'proxy error',
-		);
-	}
-
-	const maxSize = args.contentLengthLimit ?? DEFAULT_MAX_RESPONSE_SIZE;
-	if (proxyResponse.rawBody.byteLength > maxSize) {
-		throw new Error(`maxSize exceeded (${proxyResponse.rawBody.byteLength} > ${maxSize}) on response`);
-	}
+		signal: externalSignal,
+		abortError: () => new Error('aborted by external signal'),
+		dispatcher: plainDispatcher,
+		onHeaders: (res) => {
+			if (res.statusCode >= 400) {
+				throw new StatusError(
+					`${res.statusCode} ${res.statusMessage}`,
+					res.statusCode,
+					res.statusMessage || 'proxy error',
+				);
+			}
+		},
+	});
 
 	// content-type を呼出側の `typeFilter` で再検証 (defense-in-depth)。
 	const contentType = proxyResponse.headers['content-type'];
@@ -163,8 +146,12 @@ export async function viaProxyWorker(
 	}
 
 	return {
-		...proxyResponse,
-		body: Buffer.from(proxyResponse.rawBody).toString('utf8'),
+		statusCode: proxyResponse.statusCode,
+		statusMessage: proxyResponse.statusMessage,
+		headers: proxyResponse.headers,
+		rawBody: proxyResponse.rawBody,
+		redirectUrls: proxyResponse.redirectUrls,
+		body: proxyResponse.body,
 		url: resolvedUrl,
 		ip: undefined,
 	} as unknown as Got.Response<string>;

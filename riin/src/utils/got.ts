@@ -1,11 +1,11 @@
-import got, * as Got from 'got';
 import * as cheerio from 'cheerio';
-import ipaddr from 'ipaddr.js';
-import type { IPv4, IPv6 } from 'ipaddr.js';
+import type { Dispatcher } from 'undici';
 import type { GeneralScrapingOptions } from '@/general.js';
+// nanasphere: got の代わりに undici の fetch で取る（utils/http-client.ts）。型の書き方（Got.Response など）はそのまま使う
+import * as Got from '@/utils/http-client.js';
 import { StatusError } from '@/utils/status-error.js';
 import { detectEncoding, toUtf8 } from '@/utils/encoding.js';
-import { defaultHttpAgent, defaultHttpsAgent } from '@/utils/agent.js';
+import { defaultDispatcher } from '@/utils/agent.js';
 import { categorizeError, type SummalyErrorCategory } from '@/utils/parse-failure-log.js';
 import { getActiveCache, pathKeysOf, type DomainStrategy } from '@/utils/domain-strategy-cache.js';
 import {
@@ -79,6 +79,11 @@ function isFinalError(err: unknown): boolean {
 export let agent: Got.Agents = {};
 
 export function setAgent(_agent: Got.Agents) {
+	// nanasphere: fetch では node:http の Agent を使えない。黙って直接つなぐと proxy を素通りするので断る
+	// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+	if (_agent != null && _agent.dispatcher == null && (_agent.http != null || _agent.https != null)) {
+		throw new TypeError('summaly: options.agent に node:http の Agent は渡せない（undici の dispatcher を { dispatcher } で渡す）');
+	}
 	// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
 	agent = _agent || {};
 }
@@ -93,11 +98,12 @@ function isExternalAgentSet(): boolean {
 }
 
 /**
- * `setAgent` で外部 agent が設定されていればそれを返し、無ければ keep-alive デフォルト agent を返す。
+ * `setAgent` で外部 dispatcher が設定されていればそれを返し、無ければ keep-alive デフォルト dispatcher を返す。
+ * nanasphere: プライベート IP の拒否はデフォルト dispatcher が接続の前に行う（utils/agent.ts）。
  */
-function getEffectiveAgent(): Got.Agents {
-	if (isExternalAgentSet()) return agent;
-	return { http: defaultHttpAgent, https: defaultHttpsAgent };
+export function getEffectiveDispatcher(): Dispatcher {
+	if (isExternalAgentSet() && agent.dispatcher != null) return agent.dispatcher;
+	return defaultDispatcher;
 }
 
 export type GotOptions = {
@@ -485,6 +491,8 @@ export async function get(url: string) {
 		method: 'GET',
 		headers: {
 			'accept': '*/*',
+			// nanasphere: got の時代は got の既定の UA だった。fetch の既定（undici）ではなく既定の bot の UA を送る
+			'user-agent': DEFAULT_BOT_UA,
 		},
 	});
 
@@ -497,6 +505,7 @@ export async function head(url: string) {
 		method: 'HEAD',
 		headers: {
 			'accept': '*/*',
+			'user-agent': DEFAULT_BOT_UA,
 		},
 	});
 }
@@ -531,87 +540,50 @@ export async function getJson(
 	return JSON.parse(String(res.body));
 }
 
-export async function getResponse(args: GotOptions, externalSignal?: AbortSignal) {
+export async function getResponse(args: GotOptions, externalSignal?: AbortSignal): Promise<Got.Response<string>> {
 	const timeout = args.responseTimeout ?? DEFAULT_RESPONSE_TIMEOUT;
 	const operationTimeout = args.operationTimeout ?? DEFAULT_OPERATION_TIMEOUT;
+	const maxSize = args.contentLengthLimit ?? DEFAULT_MAX_RESPONSE_SIZE;
 
-	const abort = new AbortController();
-	// 外部 signal (hedged race の勝者確定後 cancellation 等) を内部 controller にリンク。
-	// abort listener は once: true で leak しない。HedgeAbortedError 専用名で categorizeError 誤分類を防ぐ。
-	if (externalSignal != null) {
-		if (externalSignal.aborted) {
-			abort.abort(new HedgeAbortedError().message);
-		} else {
-			externalSignal.addEventListener('abort', () => {
-				abort.abort(new HedgeAbortedError().message);
-			}, { once: true });
-		}
-	}
-
-	const req = got<string>(args.url, {
+	// nanasphere: got から undici の fetch に替えた（utils/http-client.ts）。
+	// - プライベート IP は接続の前に dispatcher が拒否する（utils/agent.ts）。got の時代は本文を受け取った後に
+	//   最後の応答の res.ip だけを見ていたので、途中のリダイレクト先や HEAD には効いていなかった。
+	//   SUMMALY_ALLOW_PRIVATE_IP=true（テスト用）か、外から dispatcher を渡したときは判定しない（これまでと同じ）。
+	// - content-type と content-length の判定は、ヘッダーを受けた時点で行い、断るときは本文を読まない。
+	// - 外からの中断（hedged race の勝者が決まったとき）は HedgeAbortedError で投げる。
+	return await Got.request({
+		url: args.url,
 		method: args.method,
 		headers: args.headers,
 		body: args.body,
-		timeout: {
-			lookup: timeout,
-			connect: timeout,
-			secureConnect: timeout,
-			socket: timeout,	// read timeout
-			response: timeout,
-			send: timeout,
-			request: operationTimeout,	// whole operation timeout
-		},
 		followRedirect: args.followRedirects,
-		agent: getEffectiveAgent(),
-		http2: false,
-		retry: {
-			limit: 0,
+		responseTimeout: timeout,
+		operationTimeout,
+		maxBodySize: maxSize,
+		signal: externalSignal,
+		abortError: () => new HedgeAbortedError(),
+		dispatcher: getEffectiveDispatcher(),
+		onHeaders: (res) => {
+			// Check html
+			const contentType = res.headers['content-type'];
+			if (args.typeFilter && !contentType?.match(args.typeFilter)) {
+				throw new Error(`Rejected by type filter ${contentType}`);
+			}
+
+			// 応答ヘッダでサイズチェック
+			const contentLength = res.headers['content-length'];
+			if (contentLength) {
+				const size = Number(contentLength);
+				if (size > maxSize) {
+					throw new Error(`maxSize exceeded (${size} > ${maxSize}) on response`);
+				}
+			} else {
+				if (args.contentLengthRequired) {
+					throw new Error('content-length required');
+				}
+			}
 		},
-		signal: abort.signal,
 	});
-
-	const res = await receiveResponse({ req, opts: args, abort });
-
-	// SUMMALY_ALLOW_PRIVATE_IPはテスト用
-	// TODO: Try moving this to receiveResponse- ATM `got` doesn't provide a means
-	// to check the IP/response header data while streaming the response...
-	const allowPrivateIp = process.env.SUMMALY_ALLOW_PRIVATE_IP === 'true' || isExternalAgentSet();
-	if (!allowPrivateIp && res.ip != null) {
-		let ip: IPv4 | IPv6;
-		try {
-			ip = ipaddr.parse(res.ip);
-		} catch {
-			throw new StatusError(`Invalid IP ${res.ip}`, 500, 'Invalid IP');
-		}
-		if (ip.kind() === 'ipv6' && (ip as IPv6).isIPv4MappedAddress()) {
-			ip = (ip as IPv6).toIPv4Address();
-		}
-		if (ip.range() !== 'unicast') {
-			throw new StatusError(`Private IP rejected ${res.ip}`, 400, 'Private IP Rejected');
-		}
-	}
-
-	// Check html
-	const contentType = res.headers['content-type'];
-	if (args.typeFilter && !contentType?.match(args.typeFilter)) {
-		throw new Error(`Rejected by type filter ${contentType}`);
-	}
-
-	// 応答ヘッダでサイズチェック
-	const contentLength = res.headers['content-length'];
-	if (contentLength) {
-		const maxSize = args.contentLengthLimit ?? DEFAULT_MAX_RESPONSE_SIZE;
-		const size = Number(contentLength);
-		if (size > maxSize) {
-			throw new Error(`maxSize exceeded (${size} > ${maxSize}) on response`);
-		}
-	} else {
-		if (args.contentLengthRequired) {
-			throw new Error('content-length required');
-		}
-	}
-
-	return res;
 }
 
 /**
@@ -650,34 +622,3 @@ export function buildFallbackConfig(opts?: GeneralScrapingOptions): FallbackUaCo
 	};
 }
 
-async function receiveResponse<T>(args: {
-	req: Got.RequestPromise<Got.Response<T>>,
-	opts: GotOptions,
-	abort: AbortController,
-}) {
-	const req = args.req;
-	const maxSize = args.opts.contentLengthLimit ?? DEFAULT_MAX_RESPONSE_SIZE;
-
-	// 受信中のデータでサイズチェック
-	req.on('downloadProgress', (progress: Got.Progress) => {
-		if (progress.transferred > maxSize && progress.percent !== 1) {
-			args.abort.abort(`maxSize exceeded (${progress.transferred} > ${maxSize}) on response`);
-		}
-	});
-
-	// 応答取得 with ステータスコードエラーの整形
-	const res = await req.catch(e => {
-		const abortReason = args.abort.signal.reason;
-		if (args.abort.signal.aborted && typeof abortReason === 'string' && abortReason.length > 0) {
-			throw new Error(abortReason);
-		}
-
-		if (e instanceof Got.HTTPError) {
-			throw new StatusError(`${e.response.statusCode} ${e.response.statusMessage}`, e.response.statusCode, e.response.statusMessage);
-		} else {
-			throw e;
-		}
-	});
-
-	return res;
-}

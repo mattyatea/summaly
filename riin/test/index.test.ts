@@ -12,8 +12,7 @@ import process from 'node:process';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { Agent as httpAgent } from 'node:http';
-import { Agent as httpsAgent } from 'node:https';
+import { Agent as UndiciAgent } from 'undici';
 import { expect, test, describe, beforeEach, afterEach, afterAll } from 'vitest';
 import fastify, { type FastifyInstance } from 'fastify';
 import summalyPlugin, { summaly, summalyDefaultOptions, type SummalyOptions } from '@/index.js';
@@ -392,9 +391,9 @@ describe('local tests', () => {
 
 		test('agentが指定されている場合はprivate ipを許可', async () => {
 			const summary = await summaly(host, {
+				// nanasphere: got から fetch に替えたので、node:http の Agent ではなく undici の dispatcher を渡す
 				agent: {
-					http: new httpAgent({ keepAlive: true }),
-					https: new httpsAgent({ keepAlive: true }),
+					dispatcher: new UndiciAgent(),
 				},
 			});
 			expect(summary.title).toBe('Strawberry Pasta');

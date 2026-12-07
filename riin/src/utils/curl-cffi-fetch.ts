@@ -16,7 +16,8 @@
  */
 
 import { spawn } from 'node:child_process';
-import * as Got from 'got';
+// nanasphere: got をやめた。返す形（Got.Response）は utils/http-client.ts の型
+import * as Got from '@/utils/http-client.js';
 import { StatusError } from '@/utils/status-error.js';
 import {
 	type GotOptions,

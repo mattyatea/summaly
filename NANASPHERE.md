@@ -54,6 +54,35 @@ riin の機能はすべてコードに入っていて、設定（`riin/nanaspher
 - `summaly()` で、プラグインが返さない `thumbnailStyle` と `sensitive` を `null` と `false` で埋める（`index.ts`）。
 - 既定の UA を `SUMMALY_USER_AGENT` で変えられるようにした（`utils/got.ts`）。nanasphere の入口が `nanasphere-summaly/<version> (+https://nanasphere.7si.app)` を入れる。
 - curl_cffi の経路では、既定の bot の UA を送らずに、偽装するブラウザーの UA に任せる（`utils/curl-cffi-fetch.ts`）。yodobashi.com は、TLS がブラウザーで UA が bot だと HTTP/2 の INTERNAL_ERROR で切る（2026-12-07 に確認）。プラグインが固定した UA はこれまでどおり送る。
+- HTTP クライアントを got から undici の fetch に替えた（下の「HTTP クライアント」）。
+
+## HTTP クライアント（got をやめた）
+
+riin/ は got ではなく undici（7.25.0。cheerio も同じ版に依存している）の `fetch` で取ります。
+中身は `riin/src/utils/http-client.ts` と `riin/src/utils/agent.ts` です。
+ファイル名（`utils/got.ts`）と、呼び出し側の型の書き方（`Got.Response<string>`・`GotOptions`）は残しました。
+riin の取り込みでぶつかる行を減らすためです。
+
+| got の機能 | fetch での扱い |
+| --- | --- |
+| リダイレクトの追跡と上限（取得は 10 回、`resolveRedirect` は 5 回） | `redirect: 'manual'` で自分で追う。超えたら `Redirected N times. Aborting.` |
+| タイムアウト（lookup〜response の各段・request 全体） | ヘッダーまでと本文が止まった間（`responseTimeout`）、全体（`operationTimeout`）。文言は got と同じ `Timeout awaiting '...' for Nms` |
+| `downloadProgress` での受信量の上限 | 本文を読みながら数え、`contentLengthLimit` を超えたら止める（展開後のバイト数） |
+| content-type・content-length の判定 | ヘッダーを受けた時点で行い、断るときは本文を読まない（got は本文をすべて受け取ってから判定していた） |
+| 圧縮の展開 | fetch が展開する。Range を送ると fetch が `accept-encoding: identity` を足すので、`gzip, deflate, br` を明示する |
+| `rawBody`・`body` | `rawBody` は Buffer。`body` は読むたびに UTF-8 で作る（got は常に文字列も持っていた） |
+| HTTPError | 4xx・5xx は `StatusError('404 Not Found')`（got と同じ文言） |
+| `res.ip` でのプライベート IP の拒否 | 接続の前に拒否する（DNS の解決結果と IP リテラル）。各ホップに効く |
+| keep-alive の Agent・`SUMMALY_FAMILY` | undici の Agent（`defaultDispatcher`）。proxy の Worker には判定しない `plainDispatcher` を使う |
+| `summaly({ agent: { http, https } })` | node:http の Agent は使えないので `{ dispatcher }`（undici）を渡す。`http`・`https` を渡すと例外 |
+
+fetch が自分で足すヘッダーがあります。
+`sec-fetch-mode: cors` は消せません。
+`accept-language` を渡さないと `*` が付きます（nanasphere の入口は lang を渡す）。
+既定の UA を決めていなかった `get()`・`head()`（favicon の確認など）は、既定の bot の UA を送るようにしました（got の時代は got の UA でした）。
+
+riin が got の使い方を変えたとき（新しい got の呼び出し・`Got.HTTPError` など）は、取り込みでぶつかるか型検査で落ちます。
+`utils/http-client.ts` の `request()` に置き換えます。
 
 ## 動かし方
 

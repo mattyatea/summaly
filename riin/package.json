@@ -46,13 +46,13 @@
     "cheerio": "1.2.0",
     "encoding-japanese": "2.2.0",
     "escape-regexp": "0.0.1",
-    "got": "15.0.3",
     "html-entities": "2.6.0",
     "iconv-lite": "0.7.2",
     "ipaddr.js": "2.4.0",
     "jschardet": "3.1.4",
     "lru-cache": "11.3.6",
-    "pdf-parse": "2.4.5"
+    "pdf-parse": "2.4.5",
+    "undici": "7.25.0"
   },
   "optionalDependencies": {
     "fastify": "5.8.5"

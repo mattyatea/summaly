@@ -3,13 +3,14 @@
  * https://github.com/misskey-dev/summaly
  */
 
-import got, { type Agents as GotAgents } from 'got';
 import { LRUCache } from 'lru-cache';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+// nanasphere: got の代わりに undici の fetch で取る（utils/http-client.ts）
+import { request as httpRequest, type Agents as GotAgents } from '@/utils/http-client.js';
 import { SummalyResult as _SummalyResult } from '@/summary.js';
 import { SummalyPlugin as _SummalyPlugin } from '@/iplugin.js';
 import { general, type GeneralScrapingOptions } from '@/general.js';
-import { DEFAULT_BOT_UA, DEFAULT_OPERATION_TIMEOUT, DEFAULT_RESPONSE_TIMEOUT, agent, setAgent } from '@/utils/got.js';
+import { DEFAULT_BOT_UA, DEFAULT_OPERATION_TIMEOUT, DEFAULT_RESPONSE_TIMEOUT, getEffectiveDispatcher, setAgent } from '@/utils/got.js';
 import { plugins as builtinPlugins } from '@/plugins/index.js';
 import { KNOWN_SHORT_HOSTS } from '@/utils/short-urls.js';
 import { sanitizeUrl } from '@/utils/sanitize-url.js';
@@ -409,18 +410,10 @@ function buildResolveRequestOptions(opts: SummalyOptions) {
 			'user-agent': opts.userAgent ?? DEFAULT_BOT_UA,
 			'accept-language': opts.lang ?? undefined,
 		} as Record<string, string | undefined>,
-		timeout: {
-			lookup: timeout,
-			connect: timeout,
-			secureConnect: timeout,
-			socket: timeout, // read timeout
-			response: timeout,
-			send: timeout,
-			request: operationTimeout, // whole operation timeout
-		},
-		agent,
-		http2: false,
-		retry: { limit: 0 },
+		responseTimeout: timeout,
+		operationTimeout,
+		// nanasphere: 取得と同じ dispatcher を使い、プライベート IP には接続しない（got の時代はここに判定がなかった）
+		dispatcher: getEffectiveDispatcher(),
 		// 短縮 URL からの多段リダイレクトを制限（SSRF チェイン緩和）
 		maxRedirects: 5,
 	};
@@ -439,13 +432,17 @@ function buildResolveRequestOptions(opts: SummalyOptions) {
 async function resolveRedirect(url: string, opts: SummalyOptions): Promise<string> {
 	const reqOpts = buildResolveRequestOptions(opts);
 	try {
-		return await got.head(url, reqOpts).then(res => res.url);
+		return await httpRequest({ ...reqOpts, url, method: 'HEAD' }).then(res => res.url);
 	} catch {
 		// HEAD 失敗時の GET fallback
 		try {
-			return await got.get(url, {
+			// nanasphere: 本文は読まずに捨てる（got の時代は、Range を無視するサーバーだと本文をすべて受け取っていた）
+			return await httpRequest({
 				...reqOpts,
+				url,
+				method: 'GET',
 				headers: { ...reqOpts.headers, range: 'bytes=0-0' },
+				discardBody: true,
 			}).then(res => res.url);
 		} catch {
 			return url;
