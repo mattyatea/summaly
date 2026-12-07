@@ -44,7 +44,21 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.NANASPHERE_SYNC_TOKEN || github.token }}
         run: |
+          if [ "$(git rev-list --count origin/master..HEAD)" = "0" ]; then
+            echo "取り込む変更はありません（riin/ は既に $TARGET です）。" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           git push --force origin "$BRANCH"
-          gh pr create --base master --head "$BRANCH" \
-            --title "Vendor: riin-summaly@${TARGET::7} を取り込む" \
-            --body "fruitriin/riin-summaly の \`$TARGET\` を riin/ に取り込みます（git subtree pull --squash）。テストは nanasphere test のワークフローを手で実行して確かめてください。"
+          body="fruitriin/riin-summaly の \`$TARGET\` を riin/ に取り込みます（git subtree pull --squash）。テストは nanasphere test のワークフローを手で実行して確かめてください。"
+          # gh pr create は GraphQL を使うため、期限の長い fine-grained PAT だと、親リポジトリの組織
+          # （misskey-dev）のポリシーで断られる。REST で作る。
+          existing=$(gh api "repos/$GITHUB_REPOSITORY/pulls?head=$GITHUB_REPOSITORY_OWNER:$BRANCH&state=open" --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$existing" -f body="$body" >/dev/null
+            echo "PR #$existing を更新しました。" >> "$GITHUB_STEP_SUMMARY"
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/pulls" \
+              -f base=master -f head="$BRANCH" \
+              -f title="Vendor: riin-summaly@${TARGET::7} を取り込む" \
+              -f body="$body" --jq '.html_url' >> "$GITHUB_STEP_SUMMARY"
+          fi
