@@ -23,6 +23,7 @@ import {
 	type SummalyErrorCategory,
 } from '@/utils/parse-failure-log.js';
 import { chooseLogLevel } from '@/utils/log-level.js';
+import { getScrapeLimit } from '@/utils/scrape-limit.js';
 import {
 	DomainStrategyCache,
 	getActiveCache,
@@ -568,8 +569,9 @@ export const summaly = async (url: string, options?: SummalyOptions): Promise<Su
 
 	let summary: Awaited<ReturnType<typeof general>>;
 	try {
+		// nanasphere: 取得と解析（DOM を持つ間）を同時にいくつまで走らせるかを抑える（utils/scrape-limit.ts）
 		// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-		summary = await (match ? match.summarize : general)(_url, scrapingOptions);
+		summary = await getScrapeLimit().run(() => (match ? match.summarize : general)(_url, scrapingOptions));
 	} catch (err) {
 		// summaly() レイヤの try/catch: scpaping や parseGeneral から throw されたエラーを catch して
 		// cache.recordFailure を呼び出してから再 throw する。HTTP 完全失敗 (cache hit fail + cascade fail) は

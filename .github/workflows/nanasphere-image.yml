@@ -41,7 +41,9 @@ jobs:
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
-          echo "GIT_MESSAGE=$(git log -1 --pretty=%s | head -c 200)" >> "$GITHUB_ENV"
+          # 文字の途中で切らないよう、バイトではなく文字数で切る
+          message=$(git log -1 --pretty=%s)
+          echo "GIT_MESSAGE=${message:0:100}" >> "$GITHUB_ENV"
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to GitHub Container Registry

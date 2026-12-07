@@ -142,8 +142,8 @@ export async function buildServer(config: ParsedConfig, opts: { logger?: boolean
 		});
 	});
 
-	// Pod の readiness / liveness 用。外へは出ない。
-	app.get('/healthz', async (_req, reply) => {
+	// Pod の readiness / liveness 用。数秒おきに呼ばれるので、要求のログは出さない。
+	app.get('/healthz', { logLevel: 'warn' }, async (_req, reply) => {
 		reply.header('Cache-Control', 'no-store');
 		return { ok: true };
 	});
