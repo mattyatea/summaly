@@ -1,0 +1,74 @@
+# nanasphere: riin/（riin-summaly と nanasphere の入口）のテストと、イメージのビルドの確認。
+# 上流（misskey-dev/summaly）のワークフロー（test.yml・docker.yml など）はそのまま残している。
+name: nanasphere test
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: riin
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          run_install: false
+          package_json_file: riin/package.json
+      - name: Use Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+          cache-dependency-path: riin/pnpm-lock.yaml
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: |
+          pnpm run typecheck
+          pnpm exec tsc --noEmit -p nanasphere/tsconfig.json
+      - name: Test
+        run: pnpm test
+        env:
+          SKIP_NETWORK_TEST: 'true'
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build the image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: riin
+          file: riin/nanasphere/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: nanasphere-summaly:test
+      - name: Smoke test
+        run: |
+          docker run -d --name summaly --read-only --tmpfs /tmp -p 3000:3000 nanasphere-summaly:test
+          for i in $(seq 1 30); do curl -fsS localhost:3000/healthz && break; sleep 1; done
+          curl -fsS localhost:3000/v
+          curl -fsS 'localhost:3000/url?url=https%3A%2F%2Fexample.com%2F&lang=ja-JP' | tee /tmp/example.json
+          jq -e '.title == "Example Domain" and has("thumbnailStyle")' /tmp/example.json
+          docker logs summaly 2>&1 | grep -F 'nanasphere-summaly/dev (+https://nanasphere.7si.app)'
+          docker exec summaly sh -c 'cd tools/curl-cffi-fetcher && uv run fetch --help >/dev/null'
+      - name: Logs
+        if: always()
+        run: docker logs summaly || true

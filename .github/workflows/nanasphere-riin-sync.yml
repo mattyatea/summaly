@@ -1,0 +1,50 @@
+# nanasphere: riin-summaly（fruitriin/riin-summaly）の更新を riin/ に取り込む PR を作る（手で実行する）。
+# git subtree pull --squash なので、riin/ の nanasphere の変更（パッチ）とは 3-way でマージされる。
+# 取り込んだ riin のコミットは、マージコミットの git-subtree-split: 行に残る。
+name: nanasphere riin sync
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: '取り込む riin のブランチかコミット'
+        required: true
+        default: riin-summaly
+
+permissions:
+  contents: write
+  pull-requests: write
+
+env:
+  RIIN: https://github.com/fruitriin/riin-summaly.git
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          # PR でテストのワークフローを動かすため、あれば PAT を使う（nanasphere-upstream-sync.yml と同じ secret）。
+          token: ${{ secrets.NANASPHERE_SYNC_TOKEN || github.token }}
+      - name: Subtree pull
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git fetch --no-tags "$RIIN" "$REF"
+          target=$(git rev-parse FETCH_HEAD)
+          echo "TARGET=$target" >> "$GITHUB_ENV"
+          echo "BRANCH=nanasphere/riin-sync-${target::7}" >> "$GITHUB_ENV"
+          git switch -C "nanasphere/riin-sync-${target::7}"
+          git subtree pull --prefix=riin "$RIIN" "$target" --squash \
+            -m "Vendor: riin-summaly (fruitriin/riin-summaly@${target::7}) を riin/ に取り込む"
+      - name: Push and open the PR
+        env:
+          GH_TOKEN: ${{ secrets.NANASPHERE_SYNC_TOKEN || github.token }}
+        run: |
+          git push --force origin "$BRANCH"
+          gh pr create --base master --head "$BRANCH" \
+            --title "Vendor: riin-summaly@${TARGET::7} を取り込む" \
+            --body "fruitriin/riin-summaly の \`$TARGET\` を riin/ に取り込みます（git subtree pull --squash）。テストは nanasphere test のワークフローを手で実行して確かめてください。"

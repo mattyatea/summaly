@@ -1,0 +1,144 @@
+# nanasphere: 週に 1 回、上流（misskey-dev/summaly の master）をマージするブランチを作り、PR を出す。
+# - マージできたら、上流のテスト（ルートの pnpm test）と riin/ のテストを走らせ、結果を PR の本文に書く。
+#   （GITHUB_TOKEN で作った PR では、ほかのワークフローが動かないため、ここで走らせる）
+# - 上流の src/ の変更は、実際に動いている riin/src には自動では入らない。PR の本文に一覧を出すので、要るものを riin/src に移す。
+# - ぶつかったら PR は作らずに失敗する（手で git merge upstream/master する）。
+name: nanasphere upstream sync
+
+on:
+  schedule:
+    - cron: '0 18 * * 0' # 毎週月曜 03:00（JST）
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: nanasphere-upstream-sync
+  cancel-in-progress: false
+
+env:
+  UPSTREAM: https://github.com/misskey-dev/summaly.git
+  UPSTREAM_BRANCH: master
+  SYNC_BRANCH: nanasphere/upstream-sync
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          # 上流の変更は .github/workflows/ を含むことが多く、GITHUB_TOKEN ではそれを push できない。
+          # Contents・Pull requests・Workflows を読み書きできる、このリポジトリだけの fine-grained PAT を
+          # secret NANASPHERE_SYNC_TOKEN に入れておく（無ければ GITHUB_TOKEN で試す）。
+          # PAT で作った PR では nanasphere test などのワークフローも動く。
+          token: ${{ secrets.NANASPHERE_SYNC_TOKEN || github.token }}
+      - name: Fetch upstream
+        run: |
+          git remote add upstream "$UPSTREAM"
+          git fetch --no-tags upstream "$UPSTREAM_BRANCH"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+      - name: Check for new commits
+        id: check
+        run: |
+          if git merge-base --is-ancestor "upstream/$UPSTREAM_BRANCH" HEAD; then
+            echo "上流の新しいコミットはありません。" >> "$GITHUB_STEP_SUMMARY"
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Merge
+        if: steps.check.outputs.new == 'true'
+        run: |
+          base=$(git merge-base HEAD "upstream/$UPSTREAM_BRANCH")
+          echo "BASE=$base" >> "$GITHUB_ENV"
+          git switch -C "$SYNC_BRANCH"
+          if ! git merge --no-edit --no-ff "upstream/$UPSTREAM_BRANCH" -m "Merge: misskey-dev/summaly の $UPSTREAM_BRANCH を取り込む"; then
+            # pnpm-lock.yaml だけがぶつかったときは、上流の lockfile を使う（ルートの依存は上流のまま変えていない）
+            conflicted=$(git diff --name-only --diff-filter=U)
+            if [ "$conflicted" = "pnpm-lock.yaml" ]; then
+              git checkout --theirs pnpm-lock.yaml
+              git add pnpm-lock.yaml
+              git commit --no-edit
+            else
+              {
+                echo "### 上流とぶつかりました"
+                echo ""
+                echo '```'
+                echo "$conflicted"
+                echo '```'
+                echo ""
+                echo '手で `git fetch upstream && git merge upstream/master` して直してください。'
+              } >> "$GITHUB_STEP_SUMMARY"
+              git merge --abort
+              exit 1
+            fi
+          fi
+      - name: Install pnpm (root)
+        if: steps.check.outputs.new == 'true'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          run_install: false
+      - name: Use Node.js
+        if: steps.check.outputs.new == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - name: Test (upstream)
+        id: test_upstream
+        if: steps.check.outputs.new == 'true'
+        continue-on-error: true
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+          SKIP_NETWORK_TEST=true pnpm test
+      - name: Test (riin)
+        id: test_riin
+        if: steps.check.outputs.new == 'true'
+        continue-on-error: true
+        working-directory: riin
+        run: |
+          npx -y "$(node -p "require('./package.json').packageManager")" install --frozen-lockfile
+          npx -y "$(node -p "require('./package.json').packageManager")" run typecheck
+          SKIP_NETWORK_TEST=true npx -y "$(node -p "require('./package.json').packageManager")" test
+      - name: Push and open the PR
+        if: steps.check.outputs.new == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.NANASPHERE_SYNC_TOKEN || github.token }}
+          TEST_UPSTREAM: ${{ steps.test_upstream.outcome }}
+          TEST_RIIN: ${{ steps.test_riin.outcome }}
+        run: |
+          git push --force origin "$SYNC_BRANCH"
+          {
+            echo "misskey-dev/summaly の \`$UPSTREAM_BRANCH\` を取り込みます（自動）。"
+            echo ""
+            echo "## テスト（このワークフローの中で実行）"
+            echo ""
+            echo "- 上流（ルートの \`pnpm test\`）: **$TEST_UPSTREAM**"
+            echo "- riin/（\`pnpm typecheck\`・\`pnpm test\`）: **$TEST_RIIN**"
+            echo "- 詳細: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo ""
+            echo "## 上流の新しいコミット"
+            echo ""
+            git log --format='- %h %s' "$BASE..upstream/$UPSTREAM_BRANCH" | head -100
+            echo ""
+            echo "## riin/src へ移すか確かめるもの"
+            echo ""
+            echo "動いているのは riin/src（riin-summaly）なので、上流の src/ の変更は自動では効きません。"
+            echo "下の変更のうち要るものを、対応する riin/src のファイルへ移してください（NANASPHERE.md の「上流の取り込み」）。"
+            echo ""
+            echo '```'
+            git diff --stat "$BASE" "upstream/$UPSTREAM_BRANCH" -- src package.json Dockerfile | tail -40
+            echo '```'
+          } > /tmp/pr-body.md
+          if gh pr view "$SYNC_BRANCH" --json state -q .state 2>/dev/null | grep -q OPEN; then
+            gh pr edit "$SYNC_BRANCH" --body-file /tmp/pr-body.md
+          else
+            gh pr create --base master --head "$SYNC_BRANCH" \
+              --title "Merge: misskey-dev/summaly の更新を取り込む" \
+              --body-file /tmp/pr-body.md
+          fi
+          cat /tmp/pr-body.md >> "$GITHUB_STEP_SUMMARY"

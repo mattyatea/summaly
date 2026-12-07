@@ -1,0 +1,84 @@
+# nanasphere: タグ nanasphere-v<version>（例: nanasphere-v1.0.0）を push すると、
+# ghcr.io/mattyatea/summaly:<version> と sha-<commit> を作る。マニフェストではダイジェストで固定する。
+name: nanasphere image
+
+on:
+  push:
+    tags: ['nanasphere-v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'バージョン（例: 1.0.0）。空ならタグ名から取る'
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/nanasphere-test.yml
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Decide the version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          version="$INPUT_VERSION"
+          if [ -z "$version" ] && [[ "$GITHUB_REF" == refs/tags/nanasphere-v* ]]; then
+            version="${GITHUB_REF#refs/tags/nanasphere-v}"
+          fi
+          if [ -z "$version" ]; then
+            version="0.0.0-sha.${GITHUB_SHA::7}"
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+          echo "GIT_MESSAGE=$(git log -1 --pretty=%s | head -c 200)" >> "$GITHUB_ENV"
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: riin
+          file: riin/nanasphere/Dockerfile
+          platforms: linux/amd64
+          push: true
+          build-args: |
+            NANASPHERE_VERSION=${{ env.VERSION }}
+            GIT_COMMIT=${{ github.sha }}
+            GIT_MESSAGE=${{ env.GIT_MESSAGE }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ env.VERSION }}
+            org.opencontainers.image.description=nanasphere summaly (misskey-dev/summaly fork with riin-summaly)
+            org.opencontainers.image.licenses=MIT
+          tags: |
+            ${{ env.IMAGE }}:${{ env.VERSION }}
+            ${{ env.IMAGE }}:sha-${{ github.sha }}
+      - name: Summary
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          {
+            echo "### ghcr.io/${GITHUB_REPOSITORY,,}"
+            echo ""
+            echo "- version: \`$VERSION\`"
+            echo "- digest: \`$DIGEST\`"
+            echo "- manifest: \`$IMAGE:$VERSION@$DIGEST\`"
+          } >> "$GITHUB_STEP_SUMMARY"
