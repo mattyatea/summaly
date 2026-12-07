@@ -71,8 +71,13 @@ allowed = [
   "google-drive",
   "shazam",
   "nitori",
-  # 性的な内容を含むサイトのプラグインは、riin の既定と同じく入れない:
-  # "dlsite", "iwara", "komiflo", "nijie", "dmm",
+  # 性的な内容を含むサイトのプラグイン（riin の既定では外している）。
+  # 成人向けのページは sensitive を true にし、カードの画像と説明を出さずに /embed のプレーヤーで見せる（riin の nsfw-card-suppress）。
+  "dlsite",
+  "iwara",
+  "komiflo",
+  "nijie",
+  "dmm",
 ]
 
 [diagnostics]

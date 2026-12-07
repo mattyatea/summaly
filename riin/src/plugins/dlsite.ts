@@ -1,6 +1,7 @@
 import type Summary from '@/summary.js';
 import type { EmbedRenderResult } from '@/iplugin.js';
-import { general, type GeneralScrapingOptions } from '@/general.js';
+import { parseGeneral, type GeneralScrapingOptions } from '@/general.js';
+import { scpaping } from '@/utils/got.js';
 import { StatusError } from '@/utils/status-error.js';
 import { applyNsfwCardSuppression } from '@/utils/nsfw-card-suppress.js';
 import { composeNsfwEmbedHtml } from '@/utils/nsfw-embed-html.js';
@@ -65,9 +66,18 @@ async function tryFetch(
 	alreadySwapped: boolean,
 ): Promise<{ summary: Summary; usedUrl: URL } | null> {
 	try {
-		const summary = await general(url, opts);
+		// nanasphere: リダイレクトした後の URL で判定する。
+		// `/home/work/...`（全年齢）で開いても、成人向けの作品は `/maniax/work/...` へ 301 で飛ぶ。
+		// 前は最初の URL のパスで判定していて、成人向けの作品が sensitive にならず画像も出ていた（2026-12-07 に見つけた）。
+		const lang = opts?.lang != null && /^[\w-]+(\s*,\s*[\w-]+)*$/.test(opts.lang) ? opts.lang : undefined;
+		const res = await scpaping(url.href, { ...opts, lang, followRedirects: undefined });
+		const summary = await parseGeneral(url, res);
 		if (summary == null) return null;
-		return { summary, usedUrl: url };
+		let usedUrl = url;
+		try {
+			if (res.response.url) usedUrl = new URL(res.response.url);
+		} catch { /* 最初の URL のまま */ }
+		return { summary, usedUrl };
 	} catch (e) {
 		if (alreadySwapped) throw e;
 		if (!(e instanceof StatusError) || e.statusCode !== 404) throw e;
@@ -78,6 +88,9 @@ async function tryFetch(
 		return tryFetch(swapped, opts, true);
 	}
 }
+
+/** テスト用 */
+export const _tryFetchForTest = tryFetch;
 
 function swapAnnounceWork(url: URL): URL | null {
 	if (url.pathname.includes('/announce/')) {

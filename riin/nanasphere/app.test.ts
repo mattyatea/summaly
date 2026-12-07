@@ -65,7 +65,7 @@ describe('config', () => {
 		expect(parsed.summaly.cacheMaxAge).toBe(86400);
 		expect(parsed.summaly.cacheErrorMaxAge).toBe(600);
 		expect(parsed.summaly.hedgedThresholdMs).toBe(2000);
-		expect(parsed.summaly.allowedPlugins).not.toContain('dmm');
+		expect(parsed.summaly.allowedPlugins).toEqual(expect.arrayContaining(['dlsite', 'iwara', 'komiflo', 'nijie', 'dmm', 'nitori', 'wikipedia']));
 	});
 
 	test('SUMMALY_PROXY_URL turns the proxy on', () => {
