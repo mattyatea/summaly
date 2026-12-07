@@ -14,6 +14,12 @@ const regCharset = new RegExp(/charset\s*=\s*["']?([\w-]+)/, 'i');
 export function detectEncoding(body: Uint8Array): string {
 	const buf = body instanceof Buffer ? body : Buffer.from(body);
 
+	// nanasphere: 正しい UTF-8 として読める本文は、jschardet を使わずに UTF-8 とする。
+	// jschardet は本文全体を JavaScript で調べるので、Amazon の 0.9MB のページで 120〜365ms かかっていた（2026-12-07 の計測）。
+	// Shift_JIS・EUC-JP の日本語は UTF-8 としてはまず正しく読めないので、これまでどおり下の判定に回る。
+	// ISO-2022-JP は 7 ビットで UTF-8 としても読めてしまうので、エスケープ（0x1B）を含むときは除く。
+	if (isPlainUtf8(buf)) return 'utf-8';
+
 	// jschardet による検出（誤検出を抑制するため confidence >= 0.99 のみ採用）
 	const detected = jschardet.detect(buf, { minimumThreshold: 0.99 });
 	if (detected.encoding) {
@@ -46,6 +52,19 @@ export function toUtf8(body: Uint8Array, encoding: string): string {
 		return Encoding.codeToString(arr);
 	}
 	return iconv.decode(body, encoding);
+}
+
+const strictUtf8 = new TextDecoder('utf-8', { fatal: true });
+
+/** nanasphere: ESC（0x1B）を含まず、UTF-8 として正しく読めるか */
+export function isPlainUtf8(buf: Uint8Array): boolean {
+	if (buf.includes(0x1b)) return false;
+	try {
+		strictUtf8.decode(buf);
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 function toEncoding(candidate: string): string | null {
