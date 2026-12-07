@@ -603,6 +603,9 @@ export const summaly = async (url: string, options?: SummalyOptions): Promise<Su
 			.filter((u): u is string => u != null);
 	}
 
+	// nanasphere: misskey-dev/summaly 5.4.0 always returns thumbnailStyle. Fill null for plugins that do not set it.
+	if (summary.thumbnailStyle === undefined) summary.thumbnailStyle = null;
+
 	const result = Object.assign(summary, {
 		url: actualUrl,
 	});

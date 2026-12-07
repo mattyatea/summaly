@@ -135,7 +135,8 @@ export const DEFAULT_MAX_RESPONSE_SIZE = 10 * 1024 * 1024;
 // 「`SummalyBot` 文字列で WAF が弾く」サイトには別途 fallback UA リトライ機構があり、
 // このデフォルトはそれと併用する想定。自己同定 (`SummalyBot/<ver>` + URL) は維持。
 // URL は riin-summaly fork のリポジトリを指す（運用者が問い合わせ可能な場所）。
-export const DEFAULT_BOT_UA = `Mozilla/5.0 (compatible; SummalyBot/${_VERSION_}; +https://github.com/fruitriin/riin-summaly)`;
+// nanasphere: SUMMALY_USER_AGENT (the variable name used by misskey-dev/summaly 5.6.0) overrides the default UA.
+export const DEFAULT_BOT_UA = process.env.SUMMALY_USER_AGENT || `Mozilla/5.0 (compatible; SummalyBot/${_VERSION_}; +https://github.com/fruitriin/riin-summaly)`;
 
 export function getGotOptions(url: string, opts?: GeneralScrapingOptions): Omit<GotOptions, 'method'> {
 	const maxSize = opts?.contentLengthLimit ?? DEFAULT_MAX_RESPONSE_SIZE;

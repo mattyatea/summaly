@@ -20,6 +20,13 @@ type Summary = {
 	thumbnail: string | null;
 
 	/**
+	 * The display style of the thumbnail of that web page
+	 * (nanasphere: ported from misskey-dev/summaly 5.4.0. Optional here so that riin's plugins need no changes;
+	 * summaly() fills null when a plugin leaves it unset.)
+	 */
+	thumbnailStyle?: 'summary' | 'summary_large_image' | null;
+
+	/**
 	 * Additional media URLs (e.g. multi-photo posts).
 	 * 利用側は medias を最優先、無ければ thumbnail を使うことを期待する。
 	 * 未設定（undefined）の場合は thumbnail のみを利用する。

@@ -151,6 +151,16 @@ export function parseAmazonHtml($: import('cheerio').CheerioAPI): summary {
 		$('meta[property="og:image"]').attr('content') ||
 		$('img[data-testid="base-image"][loading="eager"]').first().attr('src');
 
+	// nanasphere: ported from misskey-dev/summaly 5.4.0 (#66)
+	const twitterCard =
+		$('meta[name="twitter:card"]').attr('content') ||
+		$('meta[property="twitter:card"]').attr('content');
+
+	const thumbnailStyle =
+		twitterCard === 'summary_large_image' ? 'summary_large_image' :
+		twitterCard === 'summary' ? 'summary' :
+		null;
+
 	const playerUrl =
 		$('meta[property="twitter:player"]').attr('content') ||
 		$('meta[name="twitter:player"]').attr('content');
@@ -168,6 +178,7 @@ export function parseAmazonHtml($: import('cheerio').CheerioAPI): summary {
 		icon: 'https://www.amazon.com/favicon.ico',
 		description: description ? description.trim() : null,
 		thumbnail: thumbnail ? thumbnail.trim() : null,
+		thumbnailStyle,
 		player: {
 			url: playerUrl || null,
 			width: playerWidth ? parseInt(playerWidth) : null,

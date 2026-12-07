@@ -130,6 +130,7 @@ describe('local tests', () => {
 			icon: null,
 			description: null,
 			thumbnail: null,
+			thumbnailStyle: null,
 			player: {
 				url: null,
 				width: null,
@@ -3893,3 +3894,25 @@ function baseSummary(overrides: Partial<{
 		...overrides,
 	};
 }
+
+// nanasphere: misskey-dev/summaly 5.4.0 (#66) returns thumbnailStyle from twitter:card
+describe('nanasphere: thumbnailStyle', () => {
+	beforeEach(() => {
+		process.env.SUMMALY_ALLOW_PRIVATE_IP = 'true';
+	});
+
+	test.each([
+		['summary_large_image', 'summary_large_image'],
+		['summary', 'summary'],
+		['player', null],
+	])('twitter:card=%s', async (card, expected) => {
+		app = fastify();
+		app.get('/', (request, reply) => {
+			reply.header('content-type', 'text/html');
+			return reply.send('<html><head><title>t</title><meta name="twitter:card" content="' + card + '"></head></html>');
+		});
+		await app.listen({ port });
+		const summary = await summaly(host);
+		expect(summary.thumbnailStyle).toBe(expected);
+	});
+});
