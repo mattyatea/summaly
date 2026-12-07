@@ -239,6 +239,9 @@ async function fetchByStrategy(
 		if (proxyCfg == null || !proxyCfg.enabled || proxyCfg.secret === '') return null;
 		const targetUrl = new URL(args.url);
 		if (targetUrl.protocol !== 'https:') return null;
+		// nanasphere: 1 日の回数の上限を超えたら、この経路は使えないものとして扱う（utils/proxy-budget.ts）
+		const { getProxyBudget } = await import('@/utils/proxy-budget.js');
+		if (!getProxyBudget().take()) return null;
 		const { viaProxyWorker } = await import('@/utils/proxy-fallback.js');
 		return await viaProxyWorker({ ...args, method: 'GET' }, proxyCfg, signal);
 	}

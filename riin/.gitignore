@@ -2,6 +2,8 @@
 /built
 npm-debug.log
 config.toml
+# nanasphere: 入口の設定はコミットする
+!/nanasphere/config.toml
 
 # --- ADDF Framework (do not remove) ---
 .claude/commands/*.exp.md

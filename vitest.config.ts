@@ -1,8 +1,12 @@
 import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 
 export default defineConfig({
+	test: {
+		// nanasphere: riin/ のテストは riin/ の中で走らせる（.github/workflows/nanasphere-test.yml）
+		exclude: [...configDefaults.exclude, 'riin/**'],
+	},
 	resolve: {
 		alias: {
 			'@': fileURLToPath(new URL('./src', import.meta.url)),

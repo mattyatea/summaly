@@ -6,7 +6,7 @@
  */
 
 import process from 'node:process';
-import { applyDefaultUserAgent, buildServer, loadConfig } from './app.js';
+import { applyDefaultUserAgent, buildServer, loadConfig, selfHostsFromEnv } from './app.js';
 
 // riin のモジュールを読む前に既定の UA を決める（got.ts が読み込み時に SUMMALY_USER_AGENT を見る）。
 const userAgent = applyDefaultUserAgent(process.env);
@@ -31,8 +31,11 @@ async function main(): Promise<void> {
 		process.exit(1);
 	}
 
-	const app = await buildServer(config);
+	const selfHosts = selfHostsFromEnv(process.env);
+	const app = await buildServer(config, { selfHosts });
 	app.log.info({
+		selfHosts,
+		embed: config.summaly.embedBaseUrl ?? false,
 		config: configPath,
 		userAgent,
 		proxy: config.summaly.proxyFallback?.enabled === true ? config.summaly.proxyFallback.url : false,

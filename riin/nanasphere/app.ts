@@ -76,6 +76,10 @@ export function overlayEnv(tomlText: string, env: NodeJS.ProcessEnv): string {
 		table(scraping, 'strategy_cache').runtimePath = env.SUMMALY_STRATEGY_RUNTIME_PATH;
 	}
 
+	if (env.SUMMALY_EMBED_PUBLIC_URL) {
+		table(root, 'embed').publicUrl = env.SUMMALY_EMBED_PUBLIC_URL;
+	}
+
 	return stringifyToml(root);
 }
 
@@ -93,12 +97,41 @@ export function rewriteLegacyPath(url: string): string {
 	return rest.startsWith('/') ? rest : `/${rest}`;
 }
 
-export async function buildServer(config: ParsedConfig, opts: { logger?: boolean } = {}): Promise<FastifyInstance> {
+/** 要約しないホスト名（自分自身）。自分の URL を要約しに行くと、自分を呼び続けてしまう。 */
+export const DEFAULT_SELF_HOSTS = ['summaly.fdhost-usercontent.jp', 'summaly.mattyaski.co'];
+
+export function selfHostsFromEnv(env: NodeJS.ProcessEnv): string[] {
+	const raw = env.SUMMALY_SELF_HOSTS;
+	if (raw == null || raw === '') return DEFAULT_SELF_HOSTS;
+	return raw.split(',').map(h => h.trim().toLowerCase()).filter(h => h !== '');
+}
+
+export function isSelfUrl(url: string, selfHosts: string[]): boolean {
+	let host: string;
+	try {
+		host = new URL(url).hostname.toLowerCase().replace(/\.$/, '');
+	} catch {
+		return false;
+	}
+	return selfHosts.includes(host);
+}
+
+export async function buildServer(config: ParsedConfig, opts: { logger?: boolean; selfHosts?: string[] } = {}): Promise<FastifyInstance> {
 	const { default: Summaly } = await import('../src/index.js');
+	const selfHosts = opts.selfHosts ?? DEFAULT_SELF_HOSTS;
 
 	const app = Fastify({
 		logger: opts.logger ?? true,
 		rewriteUrl: (req) => rewriteLegacyPath(req.url ?? '/'),
+	});
+
+	// 自分自身の URL は要約しない（/ と /embed）
+	app.addHook('preHandler', async (req, reply) => {
+		const url = (req.query as { url?: unknown } | undefined)?.url;
+		if (typeof url === 'string' && isSelfUrl(url, selfHosts)) {
+			reply.header('Cache-Control', 'no-store');
+			return reply.status(400).send({ error: { name: 'Error', message: 'self url is not allowed', category: 'ssrf_blocked' } });
+		}
 	});
 
 	// riin の bin/summaly-server.ts と同じ。summaly の外で起きた例外の内容は返さない。

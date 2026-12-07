@@ -1,0 +1,85 @@
+# nanasphere の summaly の設定（riin の config.example.toml と同じ形式）。
+# コンテナでは /app/nanasphere/config.toml に入り、環境変数で一部を上書きする（nanasphere/app.ts の overlayEnv）。
+#   SUMMALY_HOST / SUMMALY_PORT       待ち受け
+#   SUMMALY_PROXY_URL                 Workers の proxy の URL。空なら proxy の経路は使わない
+#   SUMMALY_PROXY_SECRET              proxy の HMAC の共有鍵（TOML には書かない）
+#   SUMMALY_STRATEGY_RUNTIME_PATH     経路学習キャッシュを書き足すファイル
+#   SUMMALY_PROXY_DAILY_LIMIT         proxy の経路を使う回数の 1 日（UTC）の上限（既定 5000、0 で止めない）
+#   SUMMALY_EMBED_PUBLIC_URL          /embed を外から開く URL（[embed].publicUrl を上書き）
+#   SUMMALY_SELF_HOSTS                要約しないホスト名（自分自身。カンマ区切り。既定は summaly.fdhost-usercontent.jp と summaly.mattyaski.co）
+#   SUMMALY_USER_AGENT                既定の UA（空なら nanasphere-summaly/<NANASPHERE_VERSION> (+https://nanasphere.7si.app)）
+
+[server]
+host = "127.0.0.1"
+port = 3000
+
+[summaly]
+# 既定の UA は SUMMALY_USER_AGENT で決める（ここの userAgent は使わない）。
+# Misskey はサマリープロキシの応答を 5 秒しか待たない（HttpRequestService.getJson の timeout）。
+# 遅いサイトでも、こちらは最後まで取りに行ってキャッシュし、次の表示に間に合わせる。
+responseTimeout = 20000
+operationTimeout = 30000
+
+[summaly.cache]
+# 成功は 1 日、失敗は 10 分だけプロセスのメモリに持つ。全テナントで共有する。
+maxAge = 86400
+errorMaxAge = 600
+inMemory = true
+inMemoryMaxEntries = 2000
+inFlightDedup = true
+
+[summaly.pdf]
+enabled = false
+
+[scraping.strategy_cache]
+# 経路学習キャッシュ。bootstrap は nanasphere 用（riin の同梱版から amazon・sqex の proxy 固定を外したもの）。
+enabled = true
+bootstrapPath = "./nanasphere/strategy-bootstrap.jsonl"
+
+[scraping.proxy]
+# SUMMALY_PROXY_URL を入れたときだけ有効になる。
+enabled = false
+
+[scraping.curl_cffi]
+enabled = true
+projectDir = "./tools/curl-cffi-fetcher"
+uvPath = "uv"
+impersonate = "chrome120"
+
+[scraping.fallback]
+enabled = true
+# 省略時は facebookexternalhit/1.1。
+# Misskey が 5 秒で諦めるので、最初の経路が 2 秒で返らなければほかの経路も並べて試す（riin の既定は 5 秒）。
+hedgedThresholdMs = 2000
+
+[plugins]
+allowed = [
+  "amazon",
+  "bluesky",
+  "wikipedia",
+  "branchio-deeplinks",
+  "youtube",
+  "spotify",
+  "twitter",
+  "npmjs",
+  "nintendo-store",
+  "yodobashi",
+  "sqex",
+  "syosetu",
+  "kakuyomu",
+  "google-drive",
+  "shazam",
+  "nitori",
+  # 性的な内容を含むサイトのプラグインは、riin の既定と同じく入れない:
+  # "dlsite", "iwara", "komiflo", "nijie", "dmm",
+]
+
+[diagnostics]
+parseFailureLog = false
+
+[embed]
+# syosetu・kakuyomu・google-drive などのプレーヤー（スクリプトなしの HTML）を返す /embed。
+# ブラウザーが直接開くので、外から届く URL を書く。
+enabled = true
+publicUrl = "https://summaly.fdhost-usercontent.jp"
+frameAncestors = ["*"]

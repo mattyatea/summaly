@@ -3,7 +3,17 @@ import { readFileSync } from 'node:fs';
 import process from 'node:process';
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { applyDefaultUserAgent, buildServer, defaultUserAgent, loadConfig, overlayEnv, rewriteLegacyPath } from './app.js';
+import {
+	applyDefaultUserAgent,
+	buildServer,
+	DEFAULT_SELF_HOSTS,
+	defaultUserAgent,
+	isSelfUrl,
+	loadConfig,
+	overlayEnv,
+	rewriteLegacyPath,
+	selfHostsFromEnv,
+} from './app.js';
 import { parseTomlConfigString } from '../bin/config-loader.js';
 
 const savedEnv = { ...process.env };
@@ -93,6 +103,28 @@ describe('config', () => {
 	test('loadConfig reads the file', async () => {
 		const parsed = await loadConfig(new URL('./config.toml', import.meta.url).pathname, {});
 		expect(parsed.summaly.embedConfig?.enabled).toBe(true);
+		expect(parsed.summaly.embedBaseUrl).toBe('https://summaly.fdhost-usercontent.jp');
+	});
+
+	test('SUMMALY_EMBED_PUBLIC_URL overrides [embed].publicUrl', () => {
+		const parsed = parseTomlConfigString(overlayEnv(toml, { SUMMALY_EMBED_PUBLIC_URL: 'https://embed.example.com' }));
+		expect(parsed.summaly.embedBaseUrl).toBe('https://embed.example.com');
+	});
+});
+
+describe('self hosts', () => {
+	test('default and env', () => {
+		expect(selfHostsFromEnv({})).toEqual(DEFAULT_SELF_HOSTS);
+		expect(selfHostsFromEnv({ SUMMALY_SELF_HOSTS: ' A.example.com , b.example.com,' })).toEqual(['a.example.com', 'b.example.com']);
+	});
+
+	test.each([
+		['https://summaly.fdhost-usercontent.jp/url?url=x', true],
+		['https://SUMMALY.mattyaski.co./', true],
+		['https://example.com/', false],
+		['not a url', false],
+	])('%s', (url, expected) => {
+		expect(isSelfUrl(url, DEFAULT_SELF_HOSTS)).toBe(expected);
 	});
 });
 
@@ -197,6 +229,14 @@ allowed = []
 	test('url is required', async () => {
 		const res = await get('/url');
 		expect(res.statusCode).toBe(400);
+	});
+
+	test('its own URL is refused', async () => {
+		for (const path of ['/url', '/', '/embed']) {
+			const res = await get(`${path}?url=${encodeURIComponent('https://summaly.fdhost-usercontent.jp/url?url=https://example.com')}`);
+			expect(res.statusCode).toBe(400);
+			expect(res.json().error.category).toBe('ssrf_blocked');
+		}
 	});
 
 	test('/healthz', async () => {
